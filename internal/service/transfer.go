@@ -4,12 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"transfer-service-golang/internal/db"
-
-	"gorm.io/gorm"
 )
 
 type TransferService struct {
-	DB        *gorm.DB
+	Repo      AccountRepository
 	Publisher EventPublisher
 }
 
@@ -29,12 +27,13 @@ func (s *TransferService) TransferFunds(req TransferRequest) error {
 		return ErrInvalidTransfer
 	}
 
-	return s.DB.Transaction(func(tx *gorm.DB) error {
-		var from, to db.Account
-		if err := tx.First(&from, req.FromAccountID).Error; err != nil {
+	return s.Repo.RunInTransaction(func(repo AccountRepository) error {
+		from, err := repo.GetAccount(req.FromAccountID)
+		if err != nil {
 			return err
 		}
-		if err := tx.First(&to, req.ToAccountID).Error; err != nil {
+		to, err := repo.GetAccount(req.ToAccountID)
+		if err != nil {
 			return err
 		}
 
@@ -45,19 +44,15 @@ func (s *TransferService) TransferFunds(req TransferRequest) error {
 		from.Balance -= req.Amount
 		to.Balance += req.Amount
 
-		if err := tx.Save(&from).Error; err != nil {
+		if err := repo.UpdateAccount(&from); err != nil {
 			return err
 		}
-		if err := tx.Save(&to).Error; err != nil {
+		if err := repo.UpdateAccount(&to); err != nil {
 			return err
 		}
 
-		transfer := db.Transfer{
-			FromAccountID: req.FromAccountID,
-			ToAccountID:   req.ToAccountID,
-			Amount:        req.Amount,
-		}
-		if err := tx.Create(&transfer).Error; err != nil {
+		t := &db.Transfer{FromAccountID: req.FromAccountID, ToAccountID: req.ToAccountID, Amount: req.Amount}
+		if err := repo.CreateTransfer(t); err != nil {
 			return err
 		}
 
@@ -65,4 +60,8 @@ func (s *TransferService) TransferFunds(req TransferRequest) error {
 		event := fmt.Sprintf("TransferCreated: %d -> %d : %d", req.FromAccountID, req.ToAccountID, req.Amount)
 		return s.Publisher.Publish(event)
 	})
+}
+
+func (s *TransferService) GetOutgoingTransfers(fromAccountID uint) ([]db.Transfer, error) {
+	return s.Repo.GetOutgoingTransfers(fromAccountID)
 }

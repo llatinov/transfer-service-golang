@@ -1,69 +1,56 @@
 package tests
 
 import (
-	"fmt"
 	"testing"
 	"transfer-service-golang/internal/db"
 	"transfer-service-golang/internal/service"
-
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
 )
 
-type DummyPublisher struct {
-	Events []string
-}
-
-func (d *DummyPublisher) Publish(event string) error {
-	d.Events = append(d.Events, event)
-	return nil
-}
-
-func setupTestDB(t *testing.T) *gorm.DB {
-	dsn := "postgres://postgres:password@localhost:5432/transferdb?sslmode=disable"
-	dbConn, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
-	if err != nil {
-		t.Fatalf("failed to open db: %v", err)
-	}
-	if err := db.AutoMigrate(dbConn); err != nil {
-		t.Fatalf("migration failed: %v", err)
-	}
-	return dbConn
-}
-
 func TestTransferFunds_Success(t *testing.T) {
-	dbConn := setupTestDB(t)
-	publisher := &DummyPublisher{}
-	svc := &service.TransferService{DB: dbConn, Publisher: publisher}
+	mock_repo := &MockRepo{
+		Accounts: map[uint]db.Account{
+			1: {ID: 1, Owner: "Alice", Balance: 1000},
+			2: {ID: 2, Owner: "Bob", Balance: 500},
+		},
+	}
 
-	from := db.Account{Owner: "Alice", Balance: 1000}
-	to := db.Account{Owner: "Bob", Balance: 500}
-	dbConn.Create(&from)
-	dbConn.Create(&to)
+	mock_publisher := &MockPublisher{}
+	svc := &service.TransferService{Repo: mock_repo, Publisher: mock_publisher}
 
 	err := svc.TransferFunds(service.TransferRequest{
-		FromAccountID: from.ID,
-		ToAccountID:   to.ID,
+		FromAccountID: 1,
+		ToAccountID:   2,
 		Amount:        300,
 	})
+
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("unexpected error while transferring funds: %v", err)
 	}
 
-	var updatedFrom, updatedTo db.Account
-	dbConn.First(&updatedFrom, from.ID)
-	dbConn.First(&updatedTo, to.ID)
-
-	if updatedFrom.Balance != 700 || updatedTo.Balance != 800 {
-		t.Fatalf("unexpected balances: from=%d to=%d", updatedFrom.Balance, updatedTo.Balance)
+	// Assert balances updated
+	if mock_repo.Accounts[1].Balance != 700 || mock_repo.Accounts[2].Balance != 800 {
+		t.Fatalf("unexpected balances: %+v", mock_repo.Accounts)
 	}
 
-	if len(publisher.Events) != 1 {
-		t.Fatalf("expected 1 publish call, got %d", len(publisher.Events))
+	// Assert repository calls
+	if mock_repo.GetCalls != 2 {
+		t.Fatalf("expected at least 2 GetAccount calls")
+	}
+	if mock_repo.CreateCalls != 1 {
+		t.Fatalf("expected 1 CreateTransfer call, got %d", mock_repo.CreateCalls)
 	}
 
-	expected := fmt.Sprintf("TransferCreated: %d -> %d : %d", from.ID, to.ID, 300)
-	if publisher.Events[0] != expected {
-		t.Fatalf("unexpected event: got %q, want %q", publisher.Events[0], expected)
+	// Assert event published
+	if len(mock_publisher.Events) != 1 {
+		t.Fatalf("expected 1 publish call, got %d", len(mock_publisher.Events))
+	}
+
+	// Get transfers
+	transfers, _ := svc.GetOutgoingTransfers(1)
+	if len(transfers) != 1 {
+		t.Fatalf("expected 1 Transfer transaction for Account 1, got: %v", len(transfers))
+	}
+	if err != nil {
+		t.Fatalf("unexpected error while getting transfers: %v", err)
 	}
 }

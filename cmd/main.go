@@ -27,7 +27,7 @@ func main() {
 	}
 
 	svc := &service.TransferService{
-		DB:        dbConn,
+		Repo:      service.NewGormAccountRepository(dbConn),
 		Publisher: &service.MockPublisher{},
 	}
 
