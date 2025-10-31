@@ -1,11 +1,12 @@
 package tests
 
 import (
+	"fmt"
 	"testing"
 	"transfer-service-golang/internal/db"
 	"transfer-service-golang/internal/service"
 
-	"gorm.io/driver/sqlite"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -19,7 +20,8 @@ func (d *DummyPublisher) Publish(event string) error {
 }
 
 func setupTestDB(t *testing.T) *gorm.DB {
-	dbConn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	dsn := "postgres://postgres:password@localhost:5432/transferdb?sslmode=disable"
+	dbConn, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("failed to open db: %v", err)
 	}
@@ -54,5 +56,14 @@ func TestTransferFunds_Success(t *testing.T) {
 
 	if updatedFrom.Balance != 700 || updatedTo.Balance != 800 {
 		t.Fatalf("unexpected balances: from=%d to=%d", updatedFrom.Balance, updatedTo.Balance)
+	}
+
+	if len(publisher.Events) != 1 {
+		t.Fatalf("expected 1 publish call, got %d", len(publisher.Events))
+	}
+
+	expected := fmt.Sprintf("TransferCreated: %d -> %d : %d", from.ID, to.ID, 300)
+	if publisher.Events[0] != expected {
+		t.Fatalf("unexpected event: got %q, want %q", publisher.Events[0], expected)
 	}
 }
